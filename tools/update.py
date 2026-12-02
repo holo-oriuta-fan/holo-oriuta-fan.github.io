@@ -57,6 +57,7 @@ ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
 ICON_DIR = os.path.join(ROOT, "img", "talent")
 ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"
 ICON_ALIAS = os.path.join(HERE, "icon-alias.txt")
+DROP_TXT = os.path.join(HERE, "drop-channels.txt")
 
 MAX_UTANET_NEW = 40      # 新曲の歌詞リンク探し
 MAX_UTANET_FILL = 35     # 既存曲の歌詞リンク埋め戻し
@@ -283,6 +284,39 @@ def parse_list(html):
 
 
 # ──────────────────── YouTube のチャンネルを確かめる ────────────────────
+
+def channel_ok(ch, members, known_ch, mem_branch):
+    """
+    そのチャンネルの動画に飛ばしてよいか。
+    よければ理由の文字列、だめなら None を返す。
+
+    「ホロライブ以外のチャンネルに飛ばさない」という決まりを守るのが先。
+    迷ったら通さず、保留して報告する。通すのは次の3つだけ。
+      ・前に使ったことのあるチャンネル
+      ・hololive / ホロライブ で始まる公式チャンネル
+      ・「◯◯ - Topic」で、その「◯◯」を前に見たことがあるとき
+
+    3つめを「- Topic なら何でも通す」にすると、他のアーティストの
+    音源チャンネル（例: ジ・エイプリルフールズ - Topic）まで通ってしまう。
+    ホロライブのメンバーが参加していても、飛び先は他所のチャンネルなので
+    通さない。新しいメンバーの音源チャンネルは一度保留になるが、
+    channels-ok.txt に1行足せば次から通る。
+    """
+    if not ch:
+        return None
+    if ch in known_ch:
+        return "前例あり"
+    low = ch.lower()
+    if low.startswith("hololive") or ch.startswith("ホロライブ"):
+        return "ホロライブ公式のチャンネル"
+    if ch.endswith(" - Topic"):
+        who = ch[:-len(" - Topic")].strip()
+        seen = {c[:-len(" - Topic")].strip() for c in known_ch
+                if c.endswith(" - Topic")}
+        if who in seen:
+            return "本人の音源チャンネル（- Topic）"
+    return None
+
 
 def channel_of(vid):
     url = OEMBED % urllib.parse.quote(
@@ -863,8 +897,8 @@ def audit_talents(data, known_ch, mem_branch, mem_scope, apply=False, loud=True)
                 continue
             ch = channel_of(e["v"])
             time.sleep(0.4)
-            ok = (ch in known_ch) or ch.endswith(" - Topic")
-            if not ok:
+            if channel_ok(ch, [w for w in e["who"] if w in roster],
+                          known_ch, mem_branch) is None:
                 held.append((e["t"], ch))
                 continue
             mem = [w for w in e["who"] if w in roster]
@@ -1161,6 +1195,26 @@ def fold_solo_versions(data, loud=True):
     return folded
 
 
+def drop_by_channel(data, loud=True):
+    """
+    drop-channels.txt に書いたチャンネルの曲を外す。
+    ホロライブ以外のチャンネルに飛ぶ曲を置かない、という決まりのため。
+    畳んであるソロ版・別バージョンも、同じチャンネルのものは外す。
+    """
+    bad = set(read_config_lines(DROP_TXT))
+    if not bad:
+        return []
+    songs = data["songs"]
+    gone = []
+    for x in list(songs):
+        if x.get("ch") in bad:
+            songs.remove(x)
+            gone.append((x["t"], x["ch"]))
+            if loud:
+                print("  外した: %-34s （%s）" % (x["t"][:34], x["ch"]))
+    return gone
+
+
 def fold_alt_versions(data, loud=True):
     """
     既に1曲として入っている別バージョンを、本体の行の下に畳む。
@@ -1400,15 +1454,18 @@ def main():
         if ch.startswith("!!"):
             hold.append((r, "YouTubeを確認できなかった(%s)" % ch[2:]))
             continue
-        if ch not in known_ch:
+        why = channel_ok(ch, r["m"], known_ch, mem_branch)
+        if why is None:
             hold.append((r, "知らないチャンネル「%s」" % ch))
             continue
         r["ch"] = ch
+        r["_why"] = why
         to_add.append(r)
 
     for r in to_add:
-        print("  ○ 追加する: %s / %s / %s / %s"
-              % (r["d"], r["t"], "・".join(r["m"]) or "?", r["ch"]))
+        print("  ○ 追加する: %s / %s / %s / %s%s"
+              % (r["d"], r["t"], "・".join(r["m"]) or "?", r["ch"],
+                 "" if r.get("_why") == "前例あり" else "  ← %s" % r.get("_why")))
     for r, why in hold:
         print("  △ 保留: %s / %s / %s ─ %s"
               % (r["d"], r["t"], "・".join(r["m"]) or "?", why))
@@ -1596,6 +1653,10 @@ def main():
     if not opened:
         print("  開くものなし")
 
+    dropped = drop_by_channel(data)
+    if dropped:
+        print("  （%d曲を外しました）" % len(dropped))
+
     print("\n[7] 同じ曲の別バージョンを畳む")
     folded = fold_solo_versions(data)
     folded += fold_alt_versions(data)
@@ -1629,16 +1690,17 @@ def main():
         return 0
 
     if not (added or got or filled or a_got or a_date or n_fixed or n_added
-            or folded or new_fes or opened or sfix):
+            or folded or new_fes or opened or sfix or dropped):
         print("\n変わったところが無いので、書き換えません。")
         return 0
 
     # ── 安全装置 ──
     # 無人で走るので、おかしな結果をそのまま公開しないように止める。
     # 畳んだぶんは正当な減少。それ以外で減っていたらおかしいので止める。
-    if len(songs) < n_before - len(folded):
-        print("\n!! 曲数が %d から %d に減った（畳んだのは%d曲）。"
-              "説明がつかないので中止する。" % (n_before, len(songs), len(folded)))
+    if len(songs) < n_before - len(folded) - len(dropped):
+        print("\n!! 曲数が %d から %d に減った（畳んだ%d曲・外した%d曲では"
+              "説明がつかない）。中止する。"
+              % (n_before, len(songs), len(folded), len(dropped)))
         return 1
     if not data["meta"].get("range", [""])[0]:
         print("\n!! 日付の範囲が空になった。中止する。")
