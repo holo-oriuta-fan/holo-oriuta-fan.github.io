@@ -406,44 +406,66 @@ def itunes_lookup(title, members):
 
 # ───────────────── メンバーのアイコン ─────────────────
 
-def talent_ids():
+def talent_ids(known=None):
     """
     メンバー名 → ホロ曲DBのタレント番号。
-    一覧ページのリンクから拾う。名前が取れなければ各ページの見出しを見る。
+
+    まず一覧ページのリンク文字から拾う。そこで取れた名前がこちらの名簿に
+    無ければ、そのメンバーのページの見出し（h1）を見に行く。
+    一覧ページの書き方に左右されないようにするため。
     """
+    known = known or set()
     try:
         idx = fetch(TALENT_INDEX)
     except Exception as e:
         print("  !! 一覧を取りに行けなかった（%s）" % _why(e))
         return {}, 0
 
-    pairs, need = {}, []
+    raw = {}
     for m in re.finditer(r'(?is)<a[^>]*href="/talent/(\d+)/"[^>]*>(.*?)</a>', idx):
         tid, inner = m.group(1), m.group(2)
-        name = strip_tags(inner)
-        name = re.sub(r"[（(].*?[）)]", "", name)
-        name = re.sub(r"\s+", " ", name).strip()
-        # 再生数や曲数が混ざることがあるので落とす
-        name = re.sub(r"\s*\d[\d,]*\s*(万|億)?\s*(曲|再生)?\s*$", "", name).strip()
-        if name and tid not in pairs:
-            pairs[tid] = name
-        elif tid not in pairs:
-            need.append(tid)
-            pairs[tid] = ""
+        if tid in raw:
+            continue
+        name = re.sub(r"\s+", " ", strip_tags(inner)).strip()
+        raw[tid] = name
 
-    blanks = [t for t, n in pairs.items() if not n]
-    for tid in blanks:
+    sample = list(raw.items())[:6]
+    print("  一覧ページから拾った生の文字（先頭6件）:")
+    for tid, nm in sample:
+        print("     /talent/%-5s %r" % (tid, nm[:60]))
+
+    def tidy(x):
+        x = re.sub(r"[（(].*?[）)]", "", x)
+        x = re.sub(r"\s*\d[\d,]*\s*(万|億)?\s*(曲|再生)?\s*$", "", x)
+        return re.sub(r"\s+", " ", x).strip()
+
+    out, need = {}, []
+    for tid, nm in raw.items():
+        t = tidy(nm)
+        if t and t in known:
+            out[t] = tid
+        else:
+            need.append(tid)
+
+    print("  一覧の文字だけで名簿と一致: %d人 / 見出しを見に行く: %d人"
+          % (len(out), len(need)))
+
+    for n, tid in enumerate(need, 1):
         try:
             page = fetch(BASE + "/talent/%s/" % tid)
         except Exception:
             continue
-        time.sleep(1.0)
+        time.sleep(0.8)
         m = re.search(r"(?is)<h1[^>]*>(.*?)</h1>", page)
-        if m:
-            nm = re.sub(r"[（(].*?[）)]", "", strip_tags(m.group(1)))
-            nm = re.sub(r"\s*(の楽曲|の曲).*$", "", nm).strip()
-            pairs[tid] = nm
-    return {n: t for t, n in pairs.items() if n}, len(blanks)
+        if not m:
+            continue
+        nm = re.sub(r"[（(].*?[）)]", "", strip_tags(m.group(1)))
+        nm = re.sub(r"\s*(の楽曲|の曲).*$", "", nm).strip()
+        if nm:
+            out.setdefault(nm, tid)
+        if n <= 4:
+            print("     見出しから: /talent/%-5s %r" % (tid, nm[:40]))
+    return out, len(need)
 
 
 def fetch_icons(data, apply=False):
@@ -452,7 +474,8 @@ def fetch_icons(data, apply=False):
     roster に tid（タレント番号）を書き込む。
     一度取った画像は取り直さない。
     """
-    by_name, looked = talent_ids()
+    known = {r["name"] for r in data.get("roster", [])}
+    by_name, looked = talent_ids(known)
     print("  名前と番号の対応: %d人（見出しを見に行った: %d人）" % (len(by_name), looked))
     if not by_name:
         return []
