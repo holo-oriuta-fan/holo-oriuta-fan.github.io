@@ -53,6 +53,9 @@ CHANNELS_OK = os.path.join(HERE, "channels-ok.txt")
 MEMBERS_TXT = os.path.join(HERE, "members.txt")
 UNITS_TXT = os.path.join(HERE, "units.txt")
 KEEP_TXT = os.path.join(HERE, "keep-separate.txt")
+ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
+ICON_DIR = os.path.join(ROOT, "img", "talent")
+ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"
 
 MAX_UTANET_NEW = 40      # 新曲の歌詞リンク探し
 MAX_UTANET_FILL = 35     # 既存曲の歌詞リンク埋め戻し
@@ -70,6 +73,13 @@ def fetch(url, timeout=40):
         raw = r.read()
         enc = r.headers.get_content_charset() or "utf-8"
         return raw.decode(enc, "replace")
+
+
+def fetch_bytes(url, timeout=40):
+    """画像などを、そのままのバイト列で取る。"""
+    req = urllib.request.Request(url, headers=UA)
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
 
 
 def fetch_json(url, timeout=30):
@@ -393,6 +403,102 @@ def itunes_lookup(title, members):
 
 
 # ──────────────────────────── 集計 ────────────────────────────
+
+# ───────────────── メンバーのアイコン ─────────────────
+
+def talent_ids():
+    """
+    メンバー名 → ホロ曲DBのタレント番号。
+    一覧ページのリンクから拾う。名前が取れなければ各ページの見出しを見る。
+    """
+    try:
+        idx = fetch(TALENT_INDEX)
+    except Exception as e:
+        print("  !! 一覧を取りに行けなかった（%s）" % _why(e))
+        return {}, 0
+
+    pairs, need = {}, []
+    for m in re.finditer(r'(?is)<a[^>]*href="/talent/(\d+)/"[^>]*>(.*?)</a>', idx):
+        tid, inner = m.group(1), m.group(2)
+        name = strip_tags(inner)
+        name = re.sub(r"[（(].*?[）)]", "", name)
+        name = re.sub(r"\s+", " ", name).strip()
+        # 再生数や曲数が混ざることがあるので落とす
+        name = re.sub(r"\s*\d[\d,]*\s*(万|億)?\s*(曲|再生)?\s*$", "", name).strip()
+        if name and tid not in pairs:
+            pairs[tid] = name
+        elif tid not in pairs:
+            need.append(tid)
+            pairs[tid] = ""
+
+    blanks = [t for t, n in pairs.items() if not n]
+    for tid in blanks:
+        try:
+            page = fetch(BASE + "/talent/%s/" % tid)
+        except Exception:
+            continue
+        time.sleep(1.0)
+        m = re.search(r"(?is)<h1[^>]*>(.*?)</h1>", page)
+        if m:
+            nm = re.sub(r"[（(].*?[）)]", "", strip_tags(m.group(1)))
+            nm = re.sub(r"\s*(の楽曲|の曲).*$", "", nm).strip()
+            pairs[tid] = nm
+    return {n: t for t, n in pairs.items() if n}, len(blanks)
+
+
+def fetch_icons(data, apply=False):
+    """
+    メンバーのアイコンを取ってきて img/talent/ に保存し、
+    roster に tid（タレント番号）を書き込む。
+    一度取った画像は取り直さない。
+    """
+    by_name, looked = talent_ids()
+    print("  名前と番号の対応: %d人（見出しを見に行った: %d人）" % (len(by_name), looked))
+    if not by_name:
+        return []
+
+    roster = data.get("roster", [])
+    names = {r["name"] for r in roster}
+    miss = [n for n in names if n not in by_name]
+    if miss:
+        print("  ※ 番号が分からないメンバー: %s" % "・".join(sorted(miss))[:120])
+
+    if apply:
+        os.makedirs(ICON_DIR, exist_ok=True)
+    got, skip, ng = [], 0, []
+    for r in roster:
+        tid = by_name.get(r["name"])
+        if not tid:
+            continue
+        r["tid"] = tid
+        path = os.path.join(ICON_DIR, "%s.webp" % tid)
+        if os.path.exists(path):
+            skip += 1
+            continue
+        if not apply:
+            got.append(r["name"])
+            continue
+        try:
+            raw = fetch_bytes(ICON_URL % tid)
+        except Exception as e:
+            ng.append((r["name"], _why(e)))
+            continue
+        time.sleep(0.6)
+        if len(raw) < 200:
+            ng.append((r["name"], "中身が小さすぎる（%dバイト）" % len(raw)))
+            continue
+        with open(path, "wb") as f:
+            f.write(raw)
+        got.append(r["name"])
+
+    print("  %s: %d人 / もう持っている: %d人 / 取れなかった: %d人"
+          % ("保存した" if apply else "取ってくる予定", len(got), skip, len(ng)))
+    for n, why in ng[:8]:
+        print("     × %s（%s）" % (n, why))
+    if not apply and got:
+        print("     例: %s" % "・".join(got[:8]))
+    return got
+
 
 # ───────────────── 全曲の棚卸し ─────────────────
 
@@ -1148,6 +1254,8 @@ def main():
     ap.add_argument("--file", default="index.html")
     ap.add_argument("--apply", action="store_true",
                     help="付けると実際に書き換える。付けないと下見だけ")
+    ap.add_argument("--icons", action="store_true",
+                    help="メンバーのアイコンを取ってきて img/talent/ に保存する")
     ap.add_argument("--audit", action="store_true",
                     help="メンバーのページを全部見て、こちらに無い曲を洗い出す（報告だけ）")
     args = ap.parse_args()
@@ -1176,6 +1284,16 @@ def main():
     by_title = {}
     for s in songs:
         by_title.setdefault(norm(s["t"]), []).append(s)
+
+    if args.icons:
+        print("\n[アイコン] メンバーの画像を取ってくる")
+        got = fetch_icons(data, apply=args.apply)
+        if not args.apply:
+            print("\n下見だけなので、何も保存していません。")
+            return 0
+        write_data(args.file, src, j, k, data)
+        print("\n%s を書き換えました（roster にタレント番号を入れました）。" % args.file)
+        return 0
 
     if args.audit:
         print("\n[棚卸し] メンバーごとのページを全部見る")
