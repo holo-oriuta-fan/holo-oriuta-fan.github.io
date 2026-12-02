@@ -302,8 +302,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .setlist a.st:hover{border-bottom-color:var(--ink)}
 .setlist .sby{font-size:12.5px;color:var(--muted);line-height:1.6;margin-top:1px}
 @media (max-width:560px){
-  .face{width:19px;height:19px}
-  .face + .face{margin-left:-6px}
+  :root{--face:60px}
   .search{max-width:none}
   .feshead h2{font-size:21px}
   .setlist li{grid-template-columns:30px minmax(0,1fr);padding:7px 12px}
@@ -330,7 +329,7 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .rowwrap{background:var(--surface);border-top:1px solid var(--line-soft)}
 .rowwrap:first-child{border-top:0}
 .row{
-  display:grid;grid-template-columns:6px 104px minmax(0,1fr) auto;
+  display:grid;grid-template-columns:6px 170px minmax(0,1fr) auto;
   gap:0 18px;align-items:center;
   background:var(--surface);padding:16px 18px 16px 0;
   text-decoration:none;color:inherit;
@@ -339,9 +338,9 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
 .row:hover{background:var(--surface-2)}
 
 /* 配信で聴くためのリンク（歌詞は各サービス側で見てください） */
-.mlinks{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 13px 146px;background:var(--surface)}
+.mlinks{display:flex;gap:8px;flex-wrap:wrap;padding:0 18px 13px 212px;background:var(--surface)}
 /* 人の名前が入った別バージョン（SOLO ver. など）を並べる行 */
-.svlinks{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 18px 13px 146px;background:var(--surface)}
+.svlinks{display:flex;gap:8px;flex-wrap:wrap;align-items:center;padding:0 18px 13px 212px;background:var(--surface)}
 .svlab{font-size:11px;font-weight:700;color:var(--faint);letter-spacing:.04em}
 .mlink{
   display:inline-flex;align-items:center;gap:5px;
@@ -371,16 +370,20 @@ button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
   font-variant-numeric:tabular-nums;color:var(--ink);white-space:nowrap;letter-spacing:-.01em;
 }
 .day .u{font-family:var(--font-ui);font-size:12px;color:var(--muted);margin:0 1px}
-/* 日付の下に出すメンバーのアイコン */
-.faces{display:flex;align-items:center;margin-top:5px}
+/* 日付の下に出すメンバーのアイコン。大きさは --face 一か所で決める */
+:root{--face:88px}
+.faces{display:flex;align-items:center;flex-wrap:wrap;gap:4px 0;margin-top:7px;max-width:100%}
 .face{
-  width:22px;height:22px;border-radius:50%;object-fit:cover;
-  border:1.5px solid var(--bg);background:var(--surface-2);display:block;
+  width:var(--face);height:var(--face);border-radius:50%;object-fit:cover;
+  border:2px solid var(--bg);background:var(--surface-2);display:block;
 }
-.face + .face{margin-left:-7px}
+.face + .face{margin-left:calc(var(--face) * -0.16)}
+/* 1行に2人ずつ並ぶ。折り返した3人目は、重なりぶん左にずれないよう
+   1人目と同じ位置から始める。 */
+.face:nth-of-type(odd){margin-left:0}
 .facemore{
-  font-family:var(--font-mono);font-size:10.5px;color:var(--faint);
-  margin-left:5px;white-space:nowrap;
+  font-family:var(--font-mono);font-size:12px;font-weight:600;color:var(--faint);
+  margin-left:7px;white-space:nowrap;
 }
 
 /* 曲名でしぼりこむ欄 */
@@ -455,12 +458,11 @@ footer a{color:var(--muted)}
 }
 
 @media (max-width:560px){
-  .face{width:19px;height:19px}
-  .face + .face{margin-left:-6px}
+  :root{--face:60px}
   .search{max-width:none}
-  .row{grid-template-columns:5px 84px minmax(0,1fr) auto;gap:0 12px;padding:14px 12px 14px 0}
-  .mlinks{padding:0 12px 11px 113px}
-  .svlinks{padding:0 12px 11px 113px}
+  .row{grid-template-columns:5px 124px minmax(0,1fr) auto;gap:0 12px;padding:14px 12px 14px 0}
+  .mlinks{padding:0 12px 11px 153px}
+  .svlinks{padding:0 12px 11px 153px}
   .mlink{font-size:11px;padding:2px 9px}
   .day{font-size:13.5px}
   .daytag{font-size:9.5px;padding:0 4px}
