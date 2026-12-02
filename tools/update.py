@@ -1222,6 +1222,16 @@ def fix_roster(data, mem_branch, mem_info, loud=True):
             r["count"] = n
             fixed += 1
 
+    # 曲が1つも無くなった項目は名簿から外す。
+    # ユニット名が人の名前として入ってしまったものを人数ぶんに開くと、
+    # 元のユニット名が0曲で残ってしまうため。
+    gone = [r["name"] for r in roster if actual.get(r["name"], 0) == 0]
+    if gone:
+        for n in gone:
+            if loud:
+                print("  名簿から外した: %s（0曲になった）" % n)
+        roster[:] = [r for r in roster if actual.get(r["name"], 0) > 0]
+
     have = {r["name"] for r in roster}
     # 支部ごとの一番後ろの並び順。新しい人の置き場所を決めるのに使う。
     tail = {}
