@@ -4,9 +4,8 @@
 # 手で走らせるときは Actions の画面から。そのときは既定で「下見だけ」なので、
 # 何も書き換わらない。本番にしたいときだけ apply を true にする。
 #
-# audit を true にすると、メンバーごとのページを全部見て
-# 「ホロ曲DBにあって、こちらに無い曲」を洗い出す（報告だけ。何も書き換えない）。
-# 80ページ取りに行くので5分ほどかかる。毎週やる必要はない。
+# audit … メンバーごとのページを全部見て、こちらに無い曲を洗い出す（5分ほど）
+# icons … メンバーのアイコン画像を取ってきて img/talent/ に保存する（一度だけでよい）
 name: weekly
 
 on:
@@ -19,7 +18,11 @@ on:
         type: boolean
         default: false
       audit:
-        description: '全曲の棚卸しをする（報告だけ。更新はしない）'
+        description: '全曲の棚卸しをする'
+        type: boolean
+        default: false
+      icons:
+        description: 'メンバーのアイコン画像を取ってくる'
         type: boolean
         default: false
 
@@ -37,18 +40,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: 更新する
-        id: run
         run: |
-          if [ "${{ inputs.audit }}" = "true" ]; then
-            if [ "${{ inputs.apply }}" = "true" ]; then
-              echo "::notice::棚卸し＋ソロバージョンを畳む（書き換える）"
-              python3 tools/update.py --audit --apply
-            else
-              echo "::notice::棚卸しモード（何も書き換えない）"
-              python3 tools/update.py --audit
-            fi
-          elif [ "${{ github.event_name }}" = "schedule" ] \
-             || [ "${{ inputs.apply }}" = "true" ]; then
+          APPLY=""
+          if [ "${{ inputs.apply }}" = "true" ]; then APPLY="--apply"; fi
+          if [ "${{ inputs.icons }}" = "true" ]; then
+            echo "::notice::アイコンを取ってくる"
+            python3 tools/update.py --icons $APPLY
+          elif [ "${{ inputs.audit }}" = "true" ]; then
+            echo "::notice::棚卸し"
+            python3 tools/update.py --audit $APPLY
+          elif [ "${{ github.event_name }}" = "schedule" ] || [ "${{ inputs.apply }}" = "true" ]; then
             echo "::notice::本番モード（index.html を書き換える）"
             python3 tools/update.py --apply
           else
@@ -58,15 +59,15 @@ jobs:
 
       - name: 変わっていたら保存して公開する
         run: |
-          if git diff --quiet -- index.html; then
-            echo "index.html に変化なし。何もしない。"
+          git add index.html img 2>/dev/null || git add index.html
+          if git diff --staged --quiet; then
+            echo "変化なし。何もしない。"
             exit 0
           fi
           echo "--- 変化の大きさ ---"
-          git diff --shortstat -- index.html
+          git diff --staged --shortstat
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add index.html
           git commit -m "週次更新: $(date -u +%Y-%m-%d)"
           git push
           echo "::notice::サイトを更新した。数十秒で反映される。"
