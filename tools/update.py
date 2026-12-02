@@ -56,6 +56,7 @@ KEEP_TXT = os.path.join(HERE, "keep-separate.txt")
 ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
 ICON_DIR = os.path.join(ROOT, "img", "talent")
 ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"
+ICON_ALIAS = os.path.join(HERE, "icon-alias.txt")
 
 MAX_UTANET_NEW = 40      # 新曲の歌詞リンク探し
 MAX_UTANET_FILL = 35     # 既存曲の歌詞リンク埋め戻し
@@ -435,8 +436,12 @@ def talent_ids(known=None):
         print("     /talent/%-5s %r" % (tid, nm[:60]))
 
     def tidy(x):
+        # 「1 星街すいせい 8.6億再生」「ときのそら オリ曲 105曲を見る →」のような形
+        x = re.sub(r"^\s*\d+\s+", "", x)
+        x = re.sub(r"\s*オリ曲.*$", "", x)
+        x = re.sub(r"\s*\d[\d.,]*\s*(万|億)?\s*(曲|再生).*$", "", x)
         x = re.sub(r"[（(].*?[）)]", "", x)
-        x = re.sub(r"\s*\d[\d,]*\s*(万|億)?\s*(曲|再生)?\s*$", "", x)
+        x = re.sub(r"[→>\s]+$", "", x)
         return re.sub(r"\s+", " ", x).strip()
 
     out, need = {}, []
@@ -479,6 +484,21 @@ def fetch_icons(data, apply=False):
     print("  名前と番号の対応: %d人（見出しを見に行った: %d人）" % (len(by_name), looked))
     if not by_name:
         return []
+
+    # 名前の読み替え（こちらの名前 → ホロ曲DB側の名前）
+    alias = {}
+    for ln in read_config_lines(ICON_ALIAS):
+        if "=" in ln:
+            a, b = ln.split("=", 1)
+            if a.strip() and b.strip():
+                alias[a.strip()] = b.strip()
+    if alias:
+        print("  読み替え表: %d件" % len(alias))
+        for a, b in alias.items():
+            if b in by_name:
+                by_name.setdefault(a, by_name[b])
+            else:
+                print("     ! %s → %s が見つからない" % (a, b))
 
     roster = data.get("roster", [])
     names = {r["name"] for r in roster}
