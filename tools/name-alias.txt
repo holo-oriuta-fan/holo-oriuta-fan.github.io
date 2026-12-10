@@ -1,0 +1,97 @@
+# 別の書き方 → 名簿の名前
+#
+# ホロ曲DBの歌唱者欄に「さくらみこ／姫森ルーナ／Ninomae Ina'nis」のように
+# 何人かの名前がひと続きで来ることがある。分けたあと、英語表記のままだと
+# 名簿に当たらないので、ここで日本語名に寄せる。
+#
+# 照合は大小文字・空白・「'」「.」「-」「・」を無視して行うので、
+# 「ninomae inanis」でも「Ninomae Ina'nis」でも当たる。
+# 「#」で始まる行と空行は読み飛ばす。
+
+# ── JP ──
+Tokino Sora=ときのそら
+Roboco-san=ロボ子さん
+Robocosan=ロボ子さん
+Sakura Miko=さくらみこ
+Hoshimachi Suisei=星街すいせい
+Yozora Mel=夜空メル
+Aki Rosenthal=アキ・ローゼンタール
+Akai Haato=赤井はあと
+Haachama=赤井はあと
+Natsuiro Matsuri=夏色まつり
+Minato Aqua=湊あくあ
+Murasaki Shion=紫咲シオン
+Nakiri Ayame=百鬼あやめ
+Yuzuki Choco=癒月ちょこ
+Oozora Subaru=大空スバル
+Ookami Mio=大神ミオ
+Shirakami Fubuki=白上フブキ
+Nekomata Okayu=猫又おかゆ
+Inugami Korone=戌神ころね
+Usada Pekora=兎田ぺこら
+Uruha Rushia=潤羽るしあ
+Shiranui Flare=不知火フレア
+Shirogane Noel=白銀ノエル
+Houshou Marine=宝鐘マリン
+Amane Kanata=天音かなた
+Kiryu Coco=桐生ココ
+Tokoyami Towa=常闇トワ
+Tsunomaki Watame=角巻わため
+Himemori Luna=姫森ルーナ
+Yukihana Lamy=雪花ラミィ
+Momosuzu Nene=桃鈴ねね
+Shishiro Botan=獅白ぼたん
+Omaru Polka=尾丸ポルカ
+La+ Darknesss=ラプラス・ダークネス
+Laplus Darknesss=ラプラス・ダークネス
+Takane Lui=鷹嶺ルイ
+Hakui Koyori=博衣こより
+Sakamata Chloe=沙花叉クロヱ
+Kazama Iroha=風真いろは
+
+# ── DEV_IS ──
+Hiodoshi Ao=火威青
+Otonose Kanade=音乃瀬奏
+Ichijou Ririka=一条莉々華
+Juufuutei Raden=儒烏風亭らでん
+Todoroki Hajime=轟はじめ
+Isaki Riona=響咲リオナ
+Koganei Niko=虎金妃笑虎
+Mizumiya Su=水宮枢
+Rindo Chihaya=輪堂千速
+Kikirara Vivi=綺々羅々ヴィヴィ
+
+# ── EN ──
+Mori Calliope=森カリオペ
+Takanashi Kiara=小鳥遊キアラ
+Ninomae Ina'nis=一伊那尓栖
+Gawr Gura=がうる・ぐら
+Watson Amelia=ワトソン・アメリア
+Ouro Kronii=オーロ・クロニー
+Ceres Fauna=セレス・ファウナ
+Nanashi Mumei=七詩ムメイ
+Hakos Baelz=ハコス・ベールズ
+Tsukumo Sana=九十九佐命
+Shiori Novella=シオリ・ノヴェラ
+Koseki Bijou=古石ビジュー
+Nerissa Ravencroft=ネリッサ・レイヴンクロフト
+FUWAMOCO=フワモコ
+Fuwawa Abyssgard=フワモコ
+Mococo Abyssgard=フワモコ
+フワワ・アビスガード=フワモコ
+モココ・アビスガード=フワモコ
+Elizabeth Rose Bloodflame=エリザベス・ローズ・ブラッドフレイム
+Gigi Murin=ジジ・ムリン
+Cecilia Immergreen=セシリア・イマーグリーン
+Raora Panthera=ラオーラ・パンテーラ
+
+# ── ID ──
+Ayunda Risu=アユンダ・リス
+Moona Hoshinova=ムーナ・ホシノヴァ
+Airani Iofifteen=アイラニ・イオフィフティーン
+Kureiji Ollie=クレイジー・オリー
+Anya Melfissa=アーニャ・メルフィッサ
+Pavolia Reine=パヴォリア・レイネ
+Vestia Zeta=ベスティア・ゼータ
+Kaela Kovalskia=カエラ・コヴァルスキア
+Kobo Kanaeru=こぼ・かなえる

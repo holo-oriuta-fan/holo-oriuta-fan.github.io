@@ -53,6 +53,7 @@ CHANNELS_OK = os.path.join(HERE, "channels-ok.txt")
 MEMBERS_TXT = os.path.join(HERE, "members.txt")
 UNITS_TXT = os.path.join(HERE, "units.txt")
 KEEP_TXT = os.path.join(HERE, "keep-separate.txt")
+NAME_ALIAS = os.path.join(HERE, "name-alias.txt")
 ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
 ICON_DIR = os.path.join(ROOT, "img", "talent")
 ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"   # 48×48。粗い
@@ -136,6 +137,69 @@ def read_units():
         if name.strip() and mem:
             out[unicodedata.normalize("NFKC", name.strip())] = mem
     return out
+
+
+# 「さくらみこ／姫森ルーナ／Ninomae Ina'nis」のように、何人かの名前が
+# ひと続きで来ることがある。その区切りに使われる記号。
+# 「・」は名前の中にも入る（がうる・ぐら）ので、ここには入れない。
+SPLIT_RE = re.compile(r"[／/＆&、,×✕]|\s+[xX]\s+")
+
+
+def people_key(s):
+    """
+    名前を照合するときの形。全角半角・大小文字・空白・区切り記号のゆれを
+    吸収する。「Ninomae Ina'nis」と「ninomae inanis」を同じものとして扱うため。
+    """
+    s = unicodedata.normalize("NFKC", s or "").lower()
+    return re.sub(r"[\s'’`.・･_-]+", "", s)
+
+
+def read_name_alias():
+    """別の書き方 → 名簿の名前。英語表記などを日本語名に寄せる。"""
+    out = {}
+    for ln in read_config_lines(NAME_ALIAS):
+        if "=" in ln:
+            a, b = ln.split("=", 1)
+            if a.strip() and b.strip():
+                out[people_key(a)] = b.strip()
+    return out
+
+
+def split_people(who, known, alias):
+    """
+    ひと続きの名前を、名簿の名前の一覧に開く。
+
+    全員ぶん名簿に当たったときだけ開く。一人でも分からなければ開かずに
+    (None, 分からなかった名前) を返す。分からない人を黙って落とすと、
+    その人の一覧からその曲が消えてしまうため。
+
+    返り値: (名前の一覧 または None, 分からなかった名前の一覧)
+    """
+    parts = [p.strip() for p in SPLIT_RE.split(who or "") if p.strip()]
+    if len(parts) < 2:
+        return None, []
+    byk = {}
+    for n in known:
+        byk.setdefault(people_key(n), n)
+    out, miss = [], []
+    for p in parts:
+        k = people_key(p)
+        if k in byk:
+            out.append(byk[k])
+            continue
+        a = alias.get(k)
+        if a and people_key(a) in byk:
+            out.append(byk[people_key(a)])
+            continue
+        miss.append(p)
+    if miss:
+        return None, miss
+    seen, uniq = set(), []
+    for n in out:                       # 同じ人が二度出たら一度にする
+        if n not in seen:
+            seen.add(n)
+            uniq.append(n)
+    return uniq, []
 
 
 def strip_tags(s):
@@ -1151,17 +1215,21 @@ def update_setlists(data, loud=True):
     return added
 
 
-def expand_units(data, units, loud=True):
+def expand_units(data, units, known=None, alias=None, loud=True):
     """
     「歌った人」が空で、アーティスト名がユニット名になっている曲を、
     そのユニットのメンバーに開く。開かないと、メンバー名で絞り込んだとき
     その曲が出てこない（例: FLOW GLOW の全体曲が、響咲リオナの一覧に出ない）。
 
+    ユニット名でなくても「A／B／C」のように何人かの名前がひと続きで
+    来ていたら、そこでも分ける。分けないと、その並び全体が一人の
+    メンバーとして名簿に載ってしまう。
+
     アーティスト名（a）はそのまま残すので、表示では今までどおり
     ユニット名が先に出る。
     """
-    if not units:
-        return []
+    known = known or set()
+    alias = alias or {}
     done = []
     unknown = {}
     for x in data["songs"]:
@@ -1173,6 +1241,27 @@ def expand_units(data, units, loud=True):
             continue
         key = unicodedata.normalize("NFKC", who)
         if key not in units:
+            # 名前を分けにいくのは、歌った人が入っていないか、その一人の
+            # 名前自体に区切り記号が入っているときだけ。
+            # 「DYES IWASAKI & 癒月ちょこ」のように、歌った人は正しく入って
+            # いて、アーティスト欄に外部の人が並んでいるだけの曲は触らない。
+            if mem:
+                target = mem[0] if SPLIT_RE.search(mem[0]) else ""
+            else:
+                target = who
+            people, miss = split_people(target, known, alias)
+            if people:
+                x["m"] = people
+                x["n"] = len(people)
+                x["o"] = 1 if len(people) == 1 else 0
+                done.append((x["t"], who, len(people)))
+                if loud:
+                    print("  分けた: %-30s %s → %d人"
+                          % (x["t"][:30], "・".join(people), len(people)))
+                continue
+            if miss and loud:
+                print("  ! %s …「%s」の %s が名簿に無いので触っていない"
+                      % (x["t"][:26], target[:40], "・".join(miss)))
             if not mem:
                 unknown[who] = unknown.get(who, 0) + 1
             continue
@@ -1296,6 +1385,36 @@ def fold_alt_versions(data, loud=True):
     return done
 
 
+def fix_branches(data, mem_branch, mem_scope, loud=True):
+    """
+    支部（b）が空のままの曲を、歌っている人から埋める。
+
+    追加したときに名前が分からなかった曲は、支部が空のまま入る。
+    あとからユニットを開いたり名前を分けたりして人が分かっても、
+    支部は空のままなので、JP/EN/ID のしぼりこみに出てこない。
+    空のものだけ直す。もう入っているものには触らない。
+    """
+    fixed = []
+    for x in data["songs"]:
+        if x.get("b"):
+            continue
+        mem = x.get("m") or []
+        if not mem or any(m not in mem_branch for m in mem):
+            continue
+        br = []
+        for m in mem:
+            if mem_branch[m] not in br:
+                br.append(mem_branch[m])
+        x["b"] = sorted(br)
+        sc = {mem_scope.get(m, "jp") for m in mem}
+        x["s"] = sc.pop() if len(sc) == 1 else "both"
+        fixed.append((x["t"], "・".join(x["b"]), x["s"]))
+        if loud:
+            print("  支部を入れた: %-30s %s / %s"
+                  % (x["t"][:30], "・".join(x["b"]), x["s"]))
+    return fixed
+
+
 def fix_roster(data, mem_branch, mem_info, loud=True):
     """
     メンバー一覧（roster）を曲の実態に合わせる。
@@ -1417,11 +1536,15 @@ def main():
     print("今のデータ: %d曲 / 最終更新 %s" % (len(songs), data["meta"].get("updated")))
 
     units = read_units()
+    name_alias = read_name_alias()
     known_ch, mem_branch, mem_scope, n_ch, n_mem, mem_info = learn(songs)
+    # 名前の照合に使う名簿。今いるメンバーと、手で足したメンバー。
+    known_mem = {r["name"] for r in data.get("roster", [])} | set(mem_branch)
     print("学習: チャンネル %d種 / メンバー %d人分の支部"
           % (len(known_ch), len(mem_branch)))
-    print("      （うち手で許可したチャンネル %d件 / 手で足したメンバー %d人 / ユニット %d件）"
-          % (n_ch, n_mem, len(units)))
+    print("      （うち手で許可したチャンネル %d件 / 手で足したメンバー %d人 / "
+          "ユニット %d件 / 別名 %d件）"
+          % (n_ch, n_mem, len(units), len(name_alias)))
 
     by_vid = {s["v"]: s for s in songs if s.get("v")}
     # 本体に畳んだソロ版の動画IDも「持っている」と見なす。
@@ -1524,6 +1647,16 @@ def main():
                 print("  ※ %s を %d人に開いた: %s"
                       % (mem[0], len(units[key]), "・".join(units[key])))
                 mem = list(units[key])
+            else:
+                # 「A／B／C」のように何人かの名前がひと続きで来たとき
+                people, miss = split_people(mem[0], known_mem, name_alias)
+                if people:
+                    print("  ※ %s を %d人に分けた: %s"
+                          % (mem[0][:40], len(people), "・".join(people)))
+                    mem = people
+                elif miss:
+                    print("  ※ %s の %s が名簿に無いので、分けずに置いた"
+                          % (mem[0][:40], "・".join(miss)))
         branches, scopes = [], []
         unknown_mem = []
         for m in mem:
@@ -1692,7 +1825,7 @@ def main():
     print("  持っているフェス: %d件 / 今回入れた: %d件" % (len(allfes), len(new_fes)))
 
     print("\n[6] ユニット名を人数ぶんに開く")
-    opened = expand_units(data, units)
+    opened = expand_units(data, units, known_mem, name_alias)
     if not opened:
         print("  開くものなし")
 
@@ -1706,10 +1839,11 @@ def main():
     if not folded:
         print("  畳むものなし")
 
-    print("\n[8] ソロ印と人数のズレを直す")
+    print("\n[8] ソロ印と人数のズレ・空いている支部を直す")
     sfix = fix_solo_flags(data)
+    sfix += fix_branches(data, mem_branch, mem_scope)
     if not sfix:
-        print("  ズレなし")
+        print("  直すところなし")
 
     print("\n[9] メンバー一覧をそろえる")
     n_fixed, n_added = fix_roster(data, mem_branch, mem_info)
