@@ -55,8 +55,15 @@ UNITS_TXT = os.path.join(HERE, "units.txt")
 KEEP_TXT = os.path.join(HERE, "keep-separate.txt")
 ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
 ICON_DIR = os.path.join(ROOT, "img", "talent")
-ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"
+ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"   # 48×48。粗い
 ICON_ALIAS = os.path.join(HERE, "icon-alias.txt")
+
+# アイコンは、小さいほう（48×48）ではなく、タレントのページに載っている
+# 大きいほうの絵（340×340）を使う。小さいほうは拡大するとぼやけるため。
+# 大きいほうは置き場所が番号ではなく名前（tokino-sora.webp）なので、
+# ページを見に行って場所を読み取る。
+PORTRAIT_RE = re.compile(r"https://db\.holoplayer\.jp/img/talent/[A-Za-z0-9._%-]+\.webp")
+ICON_MIN_BYTES = 5000    # これより小さいファイルは昔の粗いアイコン。取り直す
 DROP_TXT = os.path.join(HERE, "drop-channels.txt")
 
 MAX_UTANET_NEW = 40      # 新曲の歌詞リンク探し
@@ -507,11 +514,31 @@ def talent_ids(known=None):
     return out, len(need)
 
 
+def portrait_url(tid):
+    """
+    そのタレントのページから、大きいほうの絵（340×340）の場所を読み取る。
+
+    小さいアイコンは 48×48 しかなく、サイトでは 88px で出しているので
+    ぼやける。大きいほうは番号ではなく名前で置かれているため、
+    ページの中から /img/talent/◯◯.webp を探す。見つからなければ None。
+    """
+    try:
+        page = fetch(BASE + "/talent/%s/" % tid)
+    except Exception as e:
+        print("     × /talent/%s を開けない（%s）" % (tid, _why(e)))
+        return None
+    m = PORTRAIT_RE.search(page)
+    return m.group(0) if m else None
+
+
 def fetch_icons(data, apply=False):
     """
     メンバーのアイコンを取ってきて img/talent/ に保存し、
     roster に tid（タレント番号）を書き込む。
-    一度取った画像は取り直さない。
+
+    すでに持っていても、昔の粗い画像（48×48）なら取り直す。
+    大きいほうが取れなかったときは、粗いほうを上書きせずに残す。
+    粗いほうを混ぜると、切り出し位置がずれて一人だけ変な見た目になるため。
     """
     known = {r["name"] for r in data.get("roster", [])}
     by_name, looked = talent_ids(known)
@@ -549,19 +576,24 @@ def fetch_icons(data, apply=False):
             continue
         r["tid"] = tid
         path = os.path.join(ICON_DIR, "%s.webp" % tid)
-        if os.path.exists(path):
+        if os.path.exists(path) and os.path.getsize(path) >= ICON_MIN_BYTES:
             skip += 1
             continue
         if not apply:
             got.append(r["name"])
             continue
+        url = portrait_url(tid)
+        time.sleep(0.6)
+        if not url:
+            ng.append((r["name"], "大きいほうの絵の場所が分からない"))
+            continue
         try:
-            raw = fetch_bytes(ICON_URL % tid)
+            raw = fetch_bytes(url)
         except Exception as e:
             ng.append((r["name"], _why(e)))
             continue
         time.sleep(0.6)
-        if len(raw) < 200:
+        if len(raw) < ICON_MIN_BYTES:
             ng.append((r["name"], "中身が小さすぎる（%dバイト）" % len(raw)))
             continue
         with open(path, "wb") as f:
@@ -574,6 +606,17 @@ def fetch_icons(data, apply=False):
         print("     × %s（%s）" % (n, why))
     if not apply and got:
         print("     例: %s" % "・".join(got[:8]))
+
+    # 粗いまま残っているファイルがあれば知らせる。
+    # サイト側は大きい絵の切り出し位置に合わせて表示するので、
+    # 粗いファイルが混ざると、その人だけ顔の位置がずれて出る。
+    if os.path.isdir(ICON_DIR):
+        old = sorted(f for f in os.listdir(ICON_DIR)
+                     if f.endswith(".webp")
+                     and os.path.getsize(os.path.join(ICON_DIR, f)) < ICON_MIN_BYTES)
+        if old:
+            print("  ※ まだ粗いままの画像が %d件: %s"
+                  % (len(old), "・".join(old[:10])))
     return got
 
 
