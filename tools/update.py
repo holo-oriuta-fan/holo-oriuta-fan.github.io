@@ -54,6 +54,7 @@ MEMBERS_TXT = os.path.join(HERE, "members.txt")
 UNITS_TXT = os.path.join(HERE, "units.txt")
 KEEP_TXT = os.path.join(HERE, "keep-separate.txt")
 NAME_ALIAS = os.path.join(HERE, "name-alias.txt")
+LEFT_TXT = os.path.join(HERE, "left.txt")
 ROOT = os.path.dirname(HERE)                      # リポジトリの一番上
 ICON_DIR = os.path.join(ROOT, "img", "talent")
 ICON_URL = "https://db.holoplayer.jp/img/talent-icon/%s.webp"   # 48×48。粗い
@@ -163,6 +164,29 @@ def read_name_alias():
             if a.strip() and b.strip():
                 out[people_key(a)] = b.strip()
     return out
+
+
+def read_left():
+    """名前 → 卒業・脱退した日（YYYY-MM-DD）。"""
+    out = {}
+    for ln in read_config_lines(LEFT_TXT):
+        parts = [x.strip() for x in ln.split(",")]
+        if len(parts) >= 2 and parts[0] and re.match(r"^\d{4}-\d{2}-\d{2}$", parts[1]):
+            out[parts[0]] = parts[1]
+    return out
+
+
+def members_on(members, left, date):
+    """
+    その日に在籍していた人だけを返す。
+
+    ユニット名から人数ぶんに開くとき、今のメンバーをそのまま当てはめると、
+    卒業したあとの曲にも昔のメンバーが入ってしまう。
+    卒業した当日までは在籍とみなす。
+    """
+    if not left or not date:
+        return list(members)
+    return [m for m in members if not (left.get(m) and date > left[m])]
 
 
 def split_people(who, known, alias):
@@ -1215,7 +1239,7 @@ def update_setlists(data, loud=True):
     return added
 
 
-def expand_units(data, units, known=None, alias=None, loud=True):
+def expand_units(data, units, known=None, alias=None, left=None, loud=True):
     """
     「歌った人」が空で、アーティスト名がユニット名になっている曲を、
     そのユニットのメンバーに開く。開かないと、メンバー名で絞り込んだとき
@@ -1230,6 +1254,7 @@ def expand_units(data, units, known=None, alias=None, loud=True):
     """
     known = known or set()
     alias = alias or {}
+    left = left or {}
     done = []
     unknown = {}
     for x in data["songs"]:
@@ -1265,7 +1290,8 @@ def expand_units(data, units, known=None, alias=None, loud=True):
             if not mem:
                 unknown[who] = unknown.get(who, 0) + 1
             continue
-        x["m"] = list(units[key])
+        # 卒業より後の曲には、卒業した人を入れない
+        x["m"] = members_on(units[key], left, x.get("d") or "")
         x["n"] = len(x["m"])
         x["o"] = 1 if len(x["m"]) == 1 else 0   # ソロ印も人数に合わせる
         done.append((x["t"], who, len(x["m"])))
@@ -1382,6 +1408,60 @@ def fold_alt_versions(data, loud=True):
                   % (x["t"][:44], host["t"][:24], label[:24]))
     if loud and keep:
         print("  ※ 畳まずに残した指定: %d件" % len(keep))
+    return done
+
+
+def drop_graduated(data, units, left, mem_branch, mem_scope, loud=True):
+    """
+    卒業・脱退したあとに出た曲から、その人を外す。
+
+    ユニット名を人数ぶんに開くとき、今のメンバーをそのまま当てはめるので、
+    卒業より後の曲にも昔のメンバーが入ってしまう。
+
+    外すのは「ユニット名から開いたと分かる曲」だけに絞る。
+      ・アーティスト名がユニット名
+      ・または歌った人の顔ぶれがユニットの名簿とぴったり同じ
+    名指しで歌った人として載っている曲には触らない。卒業した人が歌って
+    いる曲が、卒業後に出たというだけで消えてしまわないようにするため。
+    """
+    if not left or not units:
+        return []
+    unit_sets = []
+    for name, mem in units.items():
+        unit_sets.append((name, set(mem)))
+    done = []
+    for x in data["songs"]:
+        mem = x.get("m") or []
+        d = x.get("d") or ""
+        if len(mem) < 2 or not d:
+            continue
+        out = members_on(mem, left, d)
+        if len(out) == len(mem):
+            continue
+        akey = unicodedata.normalize("NFKC", x.get("a") or "")
+        from_unit = akey in units or any(set(mem) == s for _, s in unit_sets)
+        if not from_unit:
+            if loud:
+                print("  ! %s は %s より後だが、名指しなので触っていない"
+                      % (x["t"][:30], "・".join(set(mem) - set(out))))
+            continue
+        gone = [m for m in mem if m not in out]
+        x["m"] = out
+        x["n"] = len(out)
+        x["o"] = 1 if len(out) == 1 else 0
+        br = []
+        for m in out:
+            b = mem_branch.get(m)
+            if b and b not in br:
+                br.append(b)
+        if br:
+            x["b"] = sorted(br)
+            sc = {mem_scope.get(m, "jp") for m in out}
+            x["s"] = sc.pop() if len(sc) == 1 else "both"
+        done.append((x["t"], gone))
+        if loud:
+            print("  外した: %-30s %s（%s 時点では卒業済み）"
+                  % (x["t"][:30], "・".join(gone), d))
     return done
 
 
@@ -1537,14 +1617,15 @@ def main():
 
     units = read_units()
     name_alias = read_name_alias()
+    left_on = read_left()
     known_ch, mem_branch, mem_scope, n_ch, n_mem, mem_info = learn(songs)
     # 名前の照合に使う名簿。今いるメンバーと、手で足したメンバー。
     known_mem = {r["name"] for r in data.get("roster", [])} | set(mem_branch)
     print("学習: チャンネル %d種 / メンバー %d人分の支部"
           % (len(known_ch), len(mem_branch)))
     print("      （うち手で許可したチャンネル %d件 / 手で足したメンバー %d人 / "
-          "ユニット %d件 / 別名 %d件）"
-          % (n_ch, n_mem, len(units), len(name_alias)))
+          "ユニット %d件 / 別名 %d件 / 卒業 %d件）"
+          % (n_ch, n_mem, len(units), len(name_alias), len(left_on)))
 
     by_vid = {s["v"]: s for s in songs if s.get("v")}
     # 本体に畳んだソロ版の動画IDも「持っている」と見なす。
@@ -1644,9 +1725,14 @@ def main():
         if len(mem) == 1:
             key = unicodedata.normalize("NFKC", mem[0])
             if key in units:
+                unit_name = mem[0]
+                # 卒業より後の曲には、卒業した人を入れない
+                mem = members_on(units[key], left_on, r["d"])
                 print("  ※ %s を %d人に開いた: %s"
-                      % (mem[0], len(units[key]), "・".join(units[key])))
-                mem = list(units[key])
+                      % (unit_name, len(mem), "・".join(mem)))
+                if len(mem) < len(units[key]):
+                    print("     （%s は %s 時点で卒業済みなので入れていない）"
+                          % ("・".join(set(units[key]) - set(mem)), r["d"]))
             else:
                 # 「A／B／C」のように何人かの名前がひと続きで来たとき
                 people, miss = split_people(mem[0], known_mem, name_alias)
@@ -1825,7 +1911,8 @@ def main():
     print("  持っているフェス: %d件 / 今回入れた: %d件" % (len(allfes), len(new_fes)))
 
     print("\n[6] ユニット名を人数ぶんに開く")
-    opened = expand_units(data, units, known_mem, name_alias)
+    opened = expand_units(data, units, known_mem, name_alias, left_on)
+    opened += drop_graduated(data, units, left_on, mem_branch, mem_scope)
     if not opened:
         print("  開くものなし")
 
